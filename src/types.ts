@@ -72,6 +72,14 @@ export interface ActiveDraft {
   dayId: WorkoutDayId;
   startedAt: string;
   setsByExercise: Record<string, DraftSet[]>;
+  visibleSetCountByExercise?: Record<string, number>;
+}
+
+export interface ArchivedExercise {
+  exercise: ExerciseTemplate;
+  archivedAt: string;
+  lastLoggedSets?: LoggedSet[];
+  lastLoggedAt?: string;
 }
 
 export interface AppSettings {
@@ -86,6 +94,7 @@ export interface AppState {
   plan: Record<WorkoutDayId, WorkoutPlanDay>;
   nextDayIndex: number; // 0..3 -> WORKOUT_ORDER
   history: WorkoutSession[];
+  archive: ArchivedExercise[];
   activeDraft: ActiveDraft | null;
   settings: AppSettings;
 }

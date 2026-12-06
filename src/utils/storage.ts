@@ -9,6 +9,7 @@ export function createDefaultState(): AppState {
     plan: createInitialPlan(),
     nextDayIndex: 0,
     history: [],
+    archive: [],
     activeDraft: null,
     settings: { ...DEFAULT_SETTINGS },
   };
@@ -41,6 +42,7 @@ export function loadState(): AppState {
           ? parsed.nextDayIndex
           : 0,
       history: Array.isArray(parsed.history) ? parsed.history : [],
+      archive: Array.isArray(parsed.archive) ? parsed.archive : [],
       activeDraft: parsed.activeDraft ?? null,
       settings: {
         ...DEFAULT_SETTINGS,
@@ -138,6 +140,7 @@ export function parseBackupJson(jsonText: string): AppState {
         ? parsed.nextDayIndex
         : 0,
     history: parsed.history,
+    archive: Array.isArray(parsed.archive) ? parsed.archive : [],
     activeDraft: parsed.activeDraft ?? null,
     settings: {
       ...DEFAULT_SETTINGS,

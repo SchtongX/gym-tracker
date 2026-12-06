@@ -1,25 +1,38 @@
 import { useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
+  Database,
   Pencil,
   Plus,
   Trash2,
   X,
 } from 'lucide-react';
 import {
+  ArchivedExercise,
   ExerciseTemplate,
   SetTemplate,
   WORKOUT_ORDER,
   WorkoutDayId,
   WorkoutPlanDay,
 } from '../types';
-import { formatWeight } from '../utils/progression';
+import { formatRir, formatWeight } from '../utils/progression';
 
 interface PlanEditorViewProps {
   plan: Record<WorkoutDayId, WorkoutPlanDay>;
+  archive: ArchivedExercise[];
   initialDayId: WorkoutDayId;
   onUpsertExercise: (dayId: WorkoutDayId, exercise: ExerciseTemplate) => void;
+  onArchiveExercise: (dayId: WorkoutDayId, exerciseId: string) => void;
+  onRestoreArchivedExercise: (
+    dayId: WorkoutDayId,
+    archivedId: string,
+    replaceExerciseId?: string
+  ) => void;
+  onDeleteArchivedExercise: (archivedId: string) => void;
   onDeleteExercise: (dayId: WorkoutDayId, exerciseId: string) => void;
   onMoveExercise: (
     dayId: WorkoutDayId,
@@ -30,8 +43,12 @@ interface PlanEditorViewProps {
 
 export function PlanEditorView({
   plan,
+  archive,
   initialDayId,
   onUpsertExercise,
+  onArchiveExercise,
+  onRestoreArchivedExercise,
+  onDeleteArchivedExercise,
   onDeleteExercise,
   onMoveExercise,
 }: PlanEditorViewProps) {
@@ -39,6 +56,7 @@ export function PlanEditorView({
   const [editingExercise, setEditingExercise] = useState<ExerciseTemplate | null>(
     null
   );
+  const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
 
   const dayPlan = plan[selectedDay];
 
@@ -56,7 +74,7 @@ export function PlanEditorView({
   };
 
   return (
-    <div className="space-y-3.5 pb-6">
+    <div className="space-y-4 pb-6">
       {/* Day Selector */}
       <div className="grid grid-cols-4 gap-1.5">
         {WORKOUT_ORDER.map((dayId) => (
@@ -86,7 +104,9 @@ export function PlanEditorView({
           );
           const repsLabel = allSameReps
             ? `${firstSet.targetRepsMin}–${firstSet.targetRepsMax}`
-            : ex.sets.map((s) => `${s.targetRepsMin}–${s.targetRepsMax}`).join(' / ');
+            : ex.sets
+                .map((s) => `${s.targetRepsMin}–${s.targetRepsMax}`)
+                .join(' / ');
 
           return (
             <div
@@ -136,6 +156,17 @@ export function PlanEditorView({
                 >
                   <ArrowDown className="h-3.5 w-3.5" />
                 </button>
+                {archive.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSwapTargetId(ex.id)}
+                    aria-label="Gegen Übung aus Archiv tauschen"
+                    title="Gegen Übung aus Archiv tauschen"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-950 text-emerald-400 ring-1 ring-zinc-800 active:scale-95"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setEditingExercise(structuredClone(ex))}
@@ -160,6 +191,164 @@ export function PlanEditorView({
         Übung zu {dayPlan.name} hinzufügen
       </button>
 
+      {/* Exercise Archive / Database */}
+      <section className="rounded-2xl border border-zinc-800/90 bg-zinc-900/70 p-3.5">
+        <div className="mb-2.5 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-emerald-400" />
+            <h2 className="text-sm font-bold text-zinc-100">
+              Übungs-Datenbank / Archiv ({archive.length})
+            </h2>
+          </div>
+        </div>
+
+        {archive.length === 0 ? (
+          <p className="text-xs leading-relaxed text-zinc-400">
+            Wenn du eine Übung über das Stift-Symbol{' '}
+            <strong className="text-zinc-200">„Archivierst“</strong>, landet sie
+            hier inklusive letztem Gewicht & Reps. Später kannst du sie jederzeit
+            wieder einfügen oder eintauschen und direkt mit dem alten Gewicht
+            weitertrainieren.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {archive.map((entry) => {
+              const lastSet = entry.lastLoggedSets?.[0];
+              return (
+                <div
+                  key={entry.exercise.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-bold text-zinc-100">
+                        {entry.exercise.name}
+                      </span>
+                      <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300">
+                        {entry.exercise.floor}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-400">
+                      {lastSet ? (
+                        <>
+                          Letzter Stand:{' '}
+                          <strong className="text-emerald-400">
+                            {formatWeight(lastSet.weight)} kg × {lastSet.reps}
+                          </strong>{' '}
+                          (RIR {formatRir(lastSet.actualRir)})
+                        </>
+                      ) : (
+                        <>
+                          Startvorgabe:{' '}
+                          <strong className="text-zinc-200">
+                            {formatWeight(
+                              entry.exercise.sets[0]?.startWeight ?? 0
+                            )}{' '}
+                            kg
+                          </strong>
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRestoreArchivedExercise(selectedDay, entry.exercise.id)
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30 active:scale-95"
+                    >
+                      <ArchiveRestore className="h-3.5 w-3.5" />
+                      In {dayPlan.shortName}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `"${entry.exercise.name}" endgültig aus dem Archiv löschen?`
+                          )
+                        ) {
+                          onDeleteArchivedExercise(entry.exercise.id);
+                        }
+                      }}
+                      aria-label="Aus Archiv löschen"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-red-500/10 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Swap Modal */}
+      {swapTargetId && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
+          <div className="max-h-[80vh] w-full max-w-md overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-zinc-50">
+                  Übung eintauschen
+                </h3>
+                <p className="text-xs text-zinc-400">
+                  Aktuelle Übung wird archiviert, gewählte Übung wird eingefügt.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSwapTargetId(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-400"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {archive.map((entry) => {
+                const lastSet = entry.lastLoggedSets?.[0];
+                return (
+                  <button
+                    key={entry.exercise.id}
+                    type="button"
+                    onClick={() => {
+                      onRestoreArchivedExercise(
+                        selectedDay,
+                        entry.exercise.id,
+                        swapTargetId
+                      );
+                      setSwapTargetId(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-left active:scale-[0.99] hover:border-emerald-500/50"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-zinc-100">
+                        {entry.exercise.name}{' '}
+                        <span className="text-xs font-normal text-zinc-400">
+                          ({entry.exercise.floor})
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-xs text-zinc-400">
+                        {lastSet
+                          ? `Letztes Gewicht: ${formatWeight(lastSet.weight)} kg × ${lastSet.reps}`
+                          : `Startgewicht: ${formatWeight(
+                              entry.exercise.sets[0]?.startWeight ?? 0
+                            )} kg`}
+                      </p>
+                    </div>
+                    <ArrowLeftRight className="h-4 w-4 text-emerald-400" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Exercise Editor Modal */}
       {editingExercise && (
         <ExerciseEditModal
@@ -168,6 +357,10 @@ export function PlanEditorView({
           onClose={() => setEditingExercise(null)}
           onSave={(updated) => {
             onUpsertExercise(selectedDay, updated);
+            setEditingExercise(null);
+          }}
+          onArchive={() => {
+            onArchiveExercise(selectedDay, editingExercise.id);
             setEditingExercise(null);
           }}
           onDelete={() => {
@@ -185,12 +378,14 @@ function ExerciseEditModal({
   isExisting,
   onClose,
   onSave,
+  onArchive,
   onDelete,
 }: {
   exercise: ExerciseTemplate;
   isExisting: boolean;
   onClose: () => void;
   onSave: (exercise: ExerciseTemplate) => void;
+  onArchive: () => void;
   onDelete: () => void;
 }) {
   const [name, setName] = useState(exercise.name);
@@ -401,20 +596,30 @@ function ExerciseEditModal({
           </div>
         </div>
 
-        <div className="mt-5 flex items-center justify-between gap-2">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
           {isExisting ? (
-            <button
-              type="button"
-              onClick={() => {
-                if (window.confirm(`"${exercise.name}" wirklich löschen?`)) {
-                  onDelete();
-                }
-              }}
-              className="flex h-11 items-center gap-1 rounded-xl px-3 text-xs font-semibold text-red-400 hover:bg-red-500/10"
-            >
-              <Trash2 className="h-4 w-4" />
-              Löschen
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onArchive}
+                className="flex h-10 items-center gap-1 rounded-xl bg-zinc-800 px-2.5 text-xs font-semibold text-amber-300 active:scale-95"
+              >
+                <Archive className="h-3.5 w-3.5" />
+                Archivieren
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`"${exercise.name}" wirklich löschen?`)) {
+                    onDelete();
+                  }
+                }}
+                aria-label="Löschen"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-red-400 hover:bg-red-500/10"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
           ) : (
             <div />
           )}
@@ -423,13 +628,13 @@ function ExerciseEditModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-11 rounded-xl bg-zinc-800 px-4 text-sm font-semibold text-zinc-200"
+              className="h-10 rounded-xl bg-zinc-800 px-3.5 text-sm font-semibold text-zinc-200"
             >
               Abbrechen
             </button>
             <button
               type="submit"
-              className="h-11 rounded-xl bg-emerald-500 px-5 text-sm font-bold text-zinc-950"
+              className="h-10 rounded-xl bg-emerald-500 px-4 text-sm font-bold text-zinc-950"
             >
               Speichern
             </button>

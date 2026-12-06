@@ -95,7 +95,9 @@ export function SetRow({
           <span className="text-[11px] text-zinc-400">
             {reference.source === 'last' ? (
               <>
-                Letztes Mal:{' '}
+                {reference.syncedFromDay
+                  ? `Letztes (${reference.syncedFromDay}): `
+                  : 'Letztes Mal: '}
                 <span className="font-semibold text-zinc-200">
                   {formatWeight(reference.weight)} kg × {reference.reps}
                 </span>{' '}

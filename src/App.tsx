@@ -156,12 +156,17 @@ export function App() {
       >
         {activeTab === 'workout' && (
           <WorkoutView
+            dayId={store.activeDayId}
             dayPlan={store.currentDayPlan}
             draftSetsByExercise={store.currentDraftSets}
+            visibleSetCounts={store.currentVisibleSetCounts}
+            history={store.state.history}
+            archive={store.state.archive}
             lastSession={store.lastSessionForActiveDay}
             weightStep={store.state.settings.weightStep}
             onUpdateSet={store.updateDraftSet}
             onToggleSetComplete={handleToggleSetComplete}
+            onChangeVisibleSetCount={store.changeVisibleSetCount}
             onUpdateNote={(exId, note) =>
               store.updateExerciseNote(store.activeDayId, exId, note)
             }
@@ -183,8 +188,22 @@ export function App() {
         {activeTab === 'plan' && (
           <PlanEditorView
             plan={store.state.plan}
+            archive={store.state.archive}
             initialDayId={store.activeDayId}
             onUpsertExercise={store.upsertExercise}
+            onArchiveExercise={(dayId, exId) => {
+              store.archiveExercise(dayId, exId);
+              showToast('Übung in Datenbank archiviert.');
+            }}
+            onRestoreArchivedExercise={(dayId, archId, replaceId) => {
+              store.restoreArchivedExercise(dayId, archId, replaceId);
+              showToast(
+                replaceId
+                  ? 'Übung getauscht & alte archiviert!'
+                  : 'Übung aus Archiv eingefügt!'
+              );
+            }}
+            onDeleteArchivedExercise={store.deleteArchivedExercise}
             onDeleteExercise={store.deleteExercise}
             onMoveExercise={store.moveExercise}
           />

@@ -1,4 +1,5 @@
 import {
+  ArchivedExercise,
   DraftSet,
   ExerciseTemplate,
   LoggedSet,
@@ -13,6 +14,32 @@ export interface SetReference {
   reps?: number;
   actualRir?: number;
   completedAt?: string;
+  syncedFromDay?: string;
+}
+
+/**
+ * Leg exercises synced across their respective Push / Pull days:
+ * - Leg Extensions: Push I <-> Push II
+ * - Seated Leg Curl: Pull I <-> Pull II
+ */
+export function getSyncedDayGroup(
+  dayId: WorkoutDayId,
+  exerciseName: string
+): WorkoutDayId[] | null {
+  const normalized = exerciseName.trim().toLowerCase();
+  if (
+    normalized === 'leg extensions' &&
+    (dayId === 'push-1' || dayId === 'push-2')
+  ) {
+    return ['push-1', 'push-2'];
+  }
+  if (
+    normalized === 'seated leg curl' &&
+    (dayId === 'pull-1' || dayId === 'pull-2')
+  ) {
+    return ['pull-1', 'pull-2'];
+  }
+  return null;
 }
 
 /**
@@ -26,29 +53,89 @@ export function findLastSessionForDay(
 }
 
 /**
- * Resolves the reference for a given exercise & set index from the last identical workout day,
- * falling back to the configured startWeight if no prior session exists.
+ * Finds the most recent logged sets for an exercise:
+ * 1. If it's one of the two synced leg exercises, checks the latest session across Push I/II or Pull I/II.
+ * 2. Otherwise checks the latest session for the exact same dayId.
+ * 3. Falls back to archived snapshot or any historical session with the same exercise name (e.g. after restoring from archive).
+ */
+export function findLastExerciseRecord(
+  history: WorkoutSession[],
+  dayId: WorkoutDayId,
+  exercise: ExerciseTemplate,
+  archive: ArchivedExercise[] = []
+): { sets: LoggedSet[]; completedAt?: string; syncedFromDay?: string } | undefined {
+  const syncedGroup = getSyncedDayGroup(dayId, exercise.name);
+  const nameLower = exercise.name.trim().toLowerCase();
+
+  // 1. Check synced pair or exact dayId in chronological-descending history
+  const allowedDays = syncedGroup ?? [dayId];
+  for (const session of history) {
+    if (!allowedDays.includes(session.dayId)) continue;
+    const match =
+      session.exercises.find((e) => e.exerciseId === exercise.id) ??
+      session.exercises.find((e) => e.exerciseName.trim().toLowerCase() === nameLower);
+    if (match && match.sets.length > 0) {
+      return {
+        sets: match.sets,
+        completedAt: session.completedAt,
+        syncedFromDay:
+          syncedGroup && session.dayId !== dayId ? session.dayName : undefined,
+      };
+    }
+  }
+
+  // 2. Fallback: any historical session with the same exercise name (useful when restored from archive)
+  for (const session of history) {
+    const match = session.exercises.find(
+      (e) => e.exerciseName.trim().toLowerCase() === nameLower
+    );
+    if (match && match.sets.length > 0) {
+      return {
+        sets: match.sets,
+        completedAt: session.completedAt,
+      };
+    }
+  }
+
+  // 3. Fallback: archived snapshot
+  const archived = archive.find(
+    (a) =>
+      a.exercise.id === exercise.id ||
+      a.exercise.name.trim().toLowerCase() === nameLower
+  );
+  if (archived?.lastLoggedSets && archived.lastLoggedSets.length > 0) {
+    return {
+      sets: archived.lastLoggedSets,
+      completedAt: archived.lastLoggedAt,
+    };
+  }
+
+  return undefined;
+}
+
+/**
+ * Resolves the reference for a given exercise & set index.
  */
 export function getSetReference(
-  lastSession: WorkoutSession | undefined,
+  history: WorkoutSession[],
+  dayId: WorkoutDayId,
   exercise: ExerciseTemplate,
   setIndex: number,
-  template: SetTemplate
+  template: SetTemplate,
+  archive: ArchivedExercise[] = []
 ): SetReference {
-  if (lastSession) {
-    const prevExercise =
-      lastSession.exercises.find((e) => e.exerciseId === exercise.id) ??
-      lastSession.exercises.find(
-        (e) => e.exerciseName.toLowerCase() === exercise.name.toLowerCase()
-      );
-    const prevSet: LoggedSet | undefined = prevExercise?.sets[setIndex];
+  const record = findLastExerciseRecord(history, dayId, exercise, archive);
+  if (record) {
+    const prevSet: LoggedSet | undefined =
+      record.sets[setIndex] ?? record.sets[record.sets.length - 1];
     if (prevSet) {
       return {
         source: 'last',
         weight: prevSet.weight,
         reps: prevSet.reps,
         actualRir: prevSet.actualRir,
-        completedAt: lastSession.completedAt,
+        completedAt: record.completedAt,
+        syncedFromDay: record.syncedFromDay,
       };
     }
   }
@@ -60,15 +147,17 @@ export function getSetReference(
 }
 
 /**
- * Builds pre-filled draft sets for an exercise using last identical session's weight & reps
+ * Builds pre-filled draft sets for an exercise using last logged weight & reps
  * (or startWeight + targetRepsMin on first run).
  */
 export function buildInitialDraftSets(
   exercise: ExerciseTemplate,
-  lastSession: WorkoutSession | undefined
+  history: WorkoutSession[],
+  dayId: WorkoutDayId,
+  archive: ArchivedExercise[] = []
 ): DraftSet[] {
   return exercise.sets.map((tpl, idx) => {
-    const ref = getSetReference(lastSession, exercise, idx, tpl);
+    const ref = getSetReference(history, dayId, exercise, idx, tpl, archive);
     return {
       weight: ref.weight,
       reps: ref.source === 'last' && ref.reps !== undefined ? ref.reps : tpl.targetRepsMin,

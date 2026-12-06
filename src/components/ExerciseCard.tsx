@@ -1,22 +1,28 @@
 import { useState } from 'react';
-import { StickyNote } from 'lucide-react';
+import { Link2, Minus, Plus, StickyNote } from 'lucide-react';
 import {
+  ArchivedExercise,
   DraftSet,
   ExerciseTemplate,
   WeightStep,
+  WorkoutDayId,
   WorkoutSession,
 } from '../types';
-import { getSetReference } from '../utils/progression';
+import { getSetReference, getSyncedDayGroup } from '../utils/progression';
 import { SetRow } from './SetRow';
 
 interface ExerciseCardProps {
   index: number;
+  dayId: WorkoutDayId;
   exercise: ExerciseTemplate;
   draftSets: DraftSet[];
-  lastSession: WorkoutSession | undefined;
+  visibleSetCount: number;
+  history: WorkoutSession[];
+  archive: ArchivedExercise[];
   weightStep: WeightStep;
   onUpdateSet: (setIndex: number, patch: Partial<DraftSet>) => void;
   onToggleSetComplete: (setIndex: number, nextCompleted: boolean) => void;
+  onChangeVisibleSetCount: (delta: 1 | -1) => void;
   onUpdateNote: (note: string) => void;
 }
 
@@ -30,17 +36,25 @@ function getFloorBadgeStyle(floor: string): string {
 
 export function ExerciseCard({
   index,
+  dayId,
   exercise,
   draftSets,
-  lastSession,
+  visibleSetCount,
+  history,
+  archive,
   weightStep,
   onUpdateSet,
   onToggleSetComplete,
+  onChangeVisibleSetCount,
   onUpdateNote,
 }: ExerciseCardProps) {
   const [editingNote, setEditingNote] = useState(false);
-  const completedCount = draftSets.filter((s) => s.completed).length;
-  const allDone = completedCount === exercise.sets.length && exercise.sets.length > 0;
+
+  const shownSets = draftSets.slice(0, visibleSetCount);
+  const completedCount = shownSets.filter((s) => s.completed).length;
+  const allDone = completedCount === visibleSetCount && visibleSetCount > 0;
+  const collapsedCount = Math.max(0, exercise.sets.length - visibleSetCount);
+  const isSyncedLeg = getSyncedDayGroup(dayId, exercise.name) !== null;
 
   return (
     <section
@@ -59,7 +73,7 @@ export function ExerciseCard({
               {exercise.name}
             </h2>
           </div>
-          <div className="mt-1 flex items-center gap-2">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <span
               className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ${getFloorBadgeStyle(
                 exercise.floor
@@ -67,10 +81,44 @@ export function ExerciseCard({
             >
               {exercise.floor}
             </span>
-            <span className="text-xs text-zinc-400">
-              {completedCount}/{exercise.sets.length}{' '}
-              {exercise.sets.length === 1 ? 'Satz' : 'Sätze'}
-            </span>
+
+            {isSyncedLeg && (
+              <span
+                title="Synchronisiert zwischen beiden Push-/Pull-Tagen"
+                className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/25"
+              >
+                <Link2 className="h-2.5 w-2.5" />
+                Sync
+              </span>
+            )}
+
+            {/* Set Count + Collapse/Expand (- / +) */}
+            <div className="inline-flex items-center gap-1 rounded-lg bg-zinc-950/90 px-1.5 py-0.5 ring-1 ring-zinc-800">
+              <button
+                type="button"
+                disabled={visibleSetCount <= 1}
+                onClick={() => onChangeVisibleSetCount(-1)}
+                aria-label="Satz einklappen"
+                title="Satz einklappen (nicht löschen)"
+                className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 active:bg-zinc-800 disabled:opacity-30"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="px-1 text-xs font-semibold text-zinc-300">
+                {completedCount}/{visibleSetCount}{' '}
+                {visibleSetCount === 1 ? 'Satz' : 'Sätze'}
+              </span>
+              <button
+                type="button"
+                disabled={visibleSetCount >= exercise.sets.length + 3}
+                onClick={() => onChangeVisibleSetCount(1)}
+                aria-label="Satz aufklappen oder hinzufügen"
+                title="Satz aufklappen / +1 Satz"
+                className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 active:bg-zinc-800 disabled:opacity-30"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -113,16 +161,19 @@ export function ExerciseCard({
         </button>
       ) : null}
 
-      {/* Set Rows */}
+      {/* Visible Set Rows */}
       <div className="space-y-2.5">
-        {exercise.sets.map((tpl, setIdx) => {
-          const draft = draftSets[setIdx] ?? {
-            weight: tpl.startWeight,
-            reps: tpl.targetRepsMin,
-            actualRir: tpl.targetRir,
-            completed: false,
-          };
-          const ref = getSetReference(lastSession, exercise, setIdx, tpl);
+        {shownSets.map((draft, setIdx) => {
+          const tpl =
+            exercise.sets[setIdx] ?? exercise.sets[exercise.sets.length - 1];
+          const ref = getSetReference(
+            history,
+            dayId,
+            exercise,
+            setIdx,
+            tpl,
+            archive
+          );
 
           return (
             <SetRow
@@ -140,6 +191,22 @@ export function ExerciseCard({
           );
         })}
       </div>
+
+      {/* Collapsed indicator (never deleted) */}
+      {collapsedCount > 0 && (
+        <button
+          type="button"
+          onClick={() => onChangeVisibleSetCount(1)}
+          className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/50 py-2 text-xs font-medium text-zinc-400 hover:text-zinc-200"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>
+            {collapsedCount}{' '}
+            {collapsedCount === 1 ? 'Satz eingeklappt' : 'Sätze eingeklappt'} —
+            tippen zum Aufklappen
+          </span>
+        </button>
+      )}
     </section>
   );
 }

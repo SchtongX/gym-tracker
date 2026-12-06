@@ -1,16 +1,22 @@
 import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Flag } from 'lucide-react';
 import {
+  ArchivedExercise,
   DraftSet,
   WeightStep,
+  WorkoutDayId,
   WorkoutPlanDay,
   WorkoutSession,
 } from '../types';
 import { ExerciseCard } from './ExerciseCard';
 
 interface WorkoutViewProps {
+  dayId: WorkoutDayId;
   dayPlan: WorkoutPlanDay;
   draftSetsByExercise: Record<string, DraftSet[]>;
+  visibleSetCounts: Record<string, number>;
+  history: WorkoutSession[];
+  archive: ArchivedExercise[];
   lastSession: WorkoutSession | undefined;
   weightStep: WeightStep;
   onUpdateSet: (exerciseId: string, setIndex: number, patch: Partial<DraftSet>) => void;
@@ -19,25 +25,35 @@ interface WorkoutViewProps {
     setIndex: number,
     nextCompleted: boolean
   ) => void;
+  onChangeVisibleSetCount: (exerciseId: string, delta: 1 | -1) => void;
   onUpdateNote: (exerciseId: string, note: string) => void;
   onFinishWorkout: () => void;
 }
 
 export function WorkoutView({
+  dayId,
   dayPlan,
   draftSetsByExercise,
+  visibleSetCounts,
+  history,
+  archive,
   lastSession,
   weightStep,
   onUpdateSet,
   onToggleSetComplete,
+  onChangeVisibleSetCount,
   onUpdateNote,
   onFinishWorkout,
 }: WorkoutViewProps) {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
-  const totalSets = dayPlan.exercises.reduce((acc, ex) => acc + ex.sets.length, 0);
+  const totalSets = dayPlan.exercises.reduce(
+    (acc, ex) => acc + (visibleSetCounts[ex.id] ?? ex.sets.length),
+    0
+  );
   const completedSets = dayPlan.exercises.reduce((acc, ex) => {
-    const sets = draftSetsByExercise[ex.id] ?? [];
+    const visibleCount = visibleSetCounts[ex.id] ?? ex.sets.length;
+    const sets = (draftSetsByExercise[ex.id] ?? []).slice(0, visibleCount);
     return acc + sets.filter((s) => s.completed).length;
   }, 0);
 
@@ -88,14 +104,18 @@ export function WorkoutView({
         <ExerciseCard
           key={ex.id}
           index={idx}
+          dayId={dayId}
           exercise={ex}
           draftSets={draftSetsByExercise[ex.id] ?? []}
-          lastSession={lastSession}
+          visibleSetCount={visibleSetCounts[ex.id] ?? ex.sets.length}
+          history={history}
+          archive={archive}
           weightStep={weightStep}
           onUpdateSet={(setIdx, patch) => onUpdateSet(ex.id, setIdx, patch)}
           onToggleSetComplete={(setIdx, nextCompleted) =>
             onToggleSetComplete(ex.id, setIdx, nextCompleted)
           }
+          onChangeVisibleSetCount={(delta) => onChangeVisibleSetCount(ex.id, delta)}
           onUpdateNote={(note) => onUpdateNote(ex.id, note)}
         />
       ))}
