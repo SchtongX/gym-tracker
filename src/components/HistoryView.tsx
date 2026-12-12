@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { AppState, WorkoutSession } from '../types';
 import {
+  formatReps,
   formatRir,
   formatWeight,
   getExerciseProgress,
@@ -287,7 +288,7 @@ function SessionCard({
                       <span>
                         Satz {s.setIndex + 1}:{' '}
                         <strong className="text-zinc-100">
-                          {formatWeight(s.weight)} kg × {s.reps}
+                          {formatWeight(s.weight)} kg × {formatReps(s.reps)}
                         </strong>{' '}
                         <span className="text-zinc-400">
                           (RIR {formatRir(s.actualRir)})

@@ -12,6 +12,7 @@ import { ExerciseCard } from './ExerciseCard';
 
 interface WorkoutViewProps {
   dayId: WorkoutDayId;
+  plan: Record<WorkoutDayId, WorkoutPlanDay>;
   dayPlan: WorkoutPlanDay;
   draftSetsByExercise: Record<string, DraftSet[]>;
   visibleSetCounts: Record<string, number>;
@@ -32,6 +33,7 @@ interface WorkoutViewProps {
 
 export function WorkoutView({
   dayId,
+  plan,
   dayPlan,
   draftSetsByExercise,
   visibleSetCounts,
@@ -105,6 +107,7 @@ export function WorkoutView({
           key={ex.id}
           index={idx}
           dayId={dayId}
+          plan={plan}
           exercise={ex}
           draftSets={draftSetsByExercise[ex.id] ?? []}
           visibleSetCount={visibleSetCounts[ex.id] ?? ex.sets.length}

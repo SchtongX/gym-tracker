@@ -1,13 +1,9 @@
 import { Settings, Timer } from 'lucide-react';
-import {
-  WORKOUT_ORDER,
-  WeightStep,
-  WorkoutDayId,
-  WorkoutPlanDay,
-} from '../types';
+import { WeightStep, WorkoutDayId, WorkoutPlanDay } from '../types';
 
 interface TopBarProps {
   plan: Record<WorkoutDayId, WorkoutPlanDay>;
+  dayOrder: WorkoutDayId[];
   scheduledDayId: WorkoutDayId;
   activeDayId: WorkoutDayId;
   weightStep: WeightStep;
@@ -22,6 +18,7 @@ const WEIGHT_STEPS: WeightStep[] = [0.5, 1.25, 2.5];
 
 export function TopBar({
   plan,
+  dayOrder,
   scheduledDayId,
   activeDayId,
   weightStep,
@@ -104,10 +101,10 @@ export function TopBar({
           </div>
         </div>
 
-        {/* Subtle Manual Day Switcher */}
+        {/* Subtle Manual Day Switcher in configured dayOrder */}
         {showWorkoutControls && (
           <div className="mt-2.5 grid grid-cols-4 gap-1.5">
-            {WORKOUT_ORDER.map((dayId) => {
+            {dayOrder.map((dayId) => {
               const isSelected = dayId === activeDayId;
               const isScheduled = dayId === scheduledDayId;
               return (

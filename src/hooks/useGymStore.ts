@@ -10,13 +10,14 @@ import {
   LoggedExercise,
   WORKOUT_ORDER,
   WorkoutDayId,
+  WorkoutPlanDay,
   WorkoutSession,
 } from '../types';
 import {
   buildInitialDraftSets,
   findLastExerciseRecord,
   findLastSessionForDay,
-  getSyncedDayGroup,
+  getSyncedPartners,
 } from '../utils/progression';
 import { loadState, saveState } from '../utils/storage';
 
@@ -29,6 +30,7 @@ function buildDraftForDay(state: AppState, dayId: WorkoutDayId): ActiveDraft {
     setsByExercise[ex.id] = buildInitialDraftSets(
       ex,
       state.history,
+      state.plan,
       dayId,
       state.archive
     );
@@ -43,6 +45,37 @@ function buildDraftForDay(state: AppState, dayId: WorkoutDayId): ActiveDraft {
   };
 }
 
+/**
+ * Cleans up any orphan syncGroupId that only appears on a single exercise across the entire plan.
+ */
+function cleanupOrphanSyncGroups(
+  plan: Record<WorkoutDayId, WorkoutPlanDay>
+): Record<WorkoutDayId, WorkoutPlanDay> {
+  const counts: Record<string, number> = {};
+  for (const dId of WORKOUT_ORDER) {
+    for (const ex of plan[dId].exercises) {
+      if (ex.syncGroupId) {
+        counts[ex.syncGroupId] = (counts[ex.syncGroupId] ?? 0) + 1;
+      }
+    }
+  }
+
+  const nextPlan = { ...plan };
+  for (const dId of WORKOUT_ORDER) {
+    nextPlan[dId] = {
+      ...nextPlan[dId],
+      exercises: nextPlan[dId].exercises.map((ex) => {
+        if (ex.syncGroupId && (counts[ex.syncGroupId] ?? 0) < 2) {
+          const { syncGroupId: _, ...rest } = ex;
+          return rest;
+        }
+        return ex;
+      }),
+    };
+  }
+  return nextPlan;
+}
+
 export function useGymStore() {
   const [state, setState] = useState<AppState>(() => loadState());
 
@@ -50,7 +83,9 @@ export function useGymStore() {
     saveState(state);
   }, [state]);
 
-  const scheduledDayId: WorkoutDayId = WORKOUT_ORDER[state.nextDayIndex];
+  const dayOrder = state.dayOrder;
+  const scheduledDayId: WorkoutDayId =
+    dayOrder[state.nextDayIndex] ?? dayOrder[0];
   const activeDayId: WorkoutDayId = state.activeDraft?.dayId ?? scheduledDayId;
   const currentDayPlan = state.plan[activeDayId];
 
@@ -59,7 +94,7 @@ export function useGymStore() {
     [state.history, activeDayId]
   );
 
-  // Ensure every exercise in currentDayPlan has draft sets aligned with its set count (plus any temporary extra sets)
+  // Ensure every exercise in currentDayPlan has draft sets aligned with its set count
   const currentDraftSets: Record<string, DraftSet[]> = useMemo(() => {
     const existing =
       state.activeDraft?.dayId === activeDayId
@@ -71,6 +106,7 @@ export function useGymStore() {
       const defaults = buildInitialDraftSets(
         ex,
         state.history,
+        state.plan,
         activeDayId,
         state.archive
       );
@@ -86,7 +122,14 @@ export function useGymStore() {
       }
     }
     return result;
-  }, [state.activeDraft, state.history, state.archive, activeDayId, currentDayPlan]);
+  }, [
+    state.activeDraft,
+    state.history,
+    state.plan,
+    state.archive,
+    activeDayId,
+    currentDayPlan,
+  ]);
 
   const currentVisibleSetCounts: Record<string, number> = useMemo(() => {
     const savedCounts =
@@ -112,10 +155,27 @@ export function useGymStore() {
     });
   }, []);
 
+  const reorderDays = useCallback((newOrder: WorkoutDayId[]) => {
+    setState((prev) => {
+      const prevScheduledDayId =
+        prev.dayOrder[prev.nextDayIndex] ?? prev.dayOrder[0];
+      const nextIdx = newOrder.indexOf(prevScheduledDayId);
+      return {
+        ...prev,
+        dayOrder: newOrder,
+        nextDayIndex:
+          prev.history.length === 0 ? 0 : nextIdx >= 0 ? nextIdx : 0,
+      };
+    });
+  }, []);
+
   const updateDraftSet = useCallback(
     (exerciseId: string, setIndex: number, patch: Partial<DraftSet>) => {
       setState((prev) => {
-        const dayId = prev.activeDraft?.dayId ?? WORKOUT_ORDER[prev.nextDayIndex];
+        const dayId =
+          prev.activeDraft?.dayId ??
+          prev.dayOrder[prev.nextDayIndex] ??
+          prev.dayOrder[0];
         const baseDraft =
           prev.activeDraft?.dayId === dayId
             ? prev.activeDraft
@@ -128,6 +188,7 @@ export function useGymStore() {
         const defaults = buildInitialDraftSets(
           ex,
           prev.history,
+          prev.plan,
           dayId,
           prev.archive
         );
@@ -136,7 +197,10 @@ export function useGymStore() {
         const alignedSets = Array.from(
           { length: len },
           (_, i) =>
-            existingSets[i] ?? defaults[i] ?? existingSets[existingSets.length - 1] ?? defaults[defaults.length - 1]
+            existingSets[i] ??
+            defaults[i] ??
+            existingSets[existingSets.length - 1] ??
+            defaults[defaults.length - 1]
         );
 
         const updatedSets = alignedSets.map((s, i) =>
@@ -161,7 +225,10 @@ export function useGymStore() {
   const changeVisibleSetCount = useCallback(
     (exerciseId: string, delta: 1 | -1) => {
       setState((prev) => {
-        const dayId = prev.activeDraft?.dayId ?? WORKOUT_ORDER[prev.nextDayIndex];
+        const dayId =
+          prev.activeDraft?.dayId ??
+          prev.dayOrder[prev.nextDayIndex] ??
+          prev.dayOrder[0];
         const baseDraft =
           prev.activeDraft?.dayId === dayId
             ? prev.activeDraft
@@ -173,18 +240,21 @@ export function useGymStore() {
         const currentVisible =
           baseDraft.visibleSetCountByExercise?.[exerciseId] ?? ex.sets.length;
         const maxSets = ex.sets.length + 3;
-        const nextVisible = Math.max(1, Math.min(maxSets, currentVisible + delta));
+        const nextVisible = Math.max(
+          1,
+          Math.min(maxSets, currentVisible + delta)
+        );
 
         const defaults = buildInitialDraftSets(
           ex,
           prev.history,
+          prev.plan,
           dayId,
           prev.archive
         );
         const existingSets = baseDraft.setsByExercise[exerciseId] ?? defaults;
         let nextSets = existingSets;
 
-        // If expanding beyond current array length, clone the last set without deleting anything
         if (nextVisible > existingSets.length) {
           const templateSet =
             existingSets[existingSets.length - 1] ??
@@ -221,7 +291,10 @@ export function useGymStore() {
     let createdSession: WorkoutSession | null = null;
 
     setState((prev) => {
-      const dayId = prev.activeDraft?.dayId ?? WORKOUT_ORDER[prev.nextDayIndex];
+      const dayId =
+        prev.activeDraft?.dayId ??
+        prev.dayOrder[prev.nextDayIndex] ??
+        prev.dayOrder[0];
       const dayPlan = prev.plan[dayId];
       const draftSetsByEx =
         prev.activeDraft?.dayId === dayId ? prev.activeDraft.setsByExercise : {};
@@ -236,6 +309,7 @@ export function useGymStore() {
         const defaults = buildInitialDraftSets(
           ex,
           prev.history,
+          prev.plan,
           dayId,
           prev.archive
         );
@@ -248,8 +322,8 @@ export function useGymStore() {
             const tpl = ex.sets[idx] ?? ex.sets[ex.sets.length - 1];
             return {
               setIndex: idx,
-              weight: s.weight,
-              reps: s.reps,
+              weight: s.weight ?? 0,
+              reps: s.reps ?? 0,
               actualRir: s.actualRir,
               targetRepsMin: tpl.targetRepsMin,
               targetRepsMax: tpl.targetRepsMax,
@@ -291,8 +365,9 @@ export function useGymStore() {
         exercises: loggedExercises,
       };
 
-      const completedIdx = WORKOUT_ORDER.indexOf(dayId);
-      const nextDayIndex = (completedIdx + 1) % WORKOUT_ORDER.length;
+      const completedIdx = prev.dayOrder.indexOf(dayId);
+      const nextDayIndex =
+        completedIdx >= 0 ? (completedIdx + 1) % prev.dayOrder.length : 0;
 
       return {
         ...prev,
@@ -320,18 +395,18 @@ export function useGymStore() {
         );
         if (!targetEx) return prev;
 
-        const syncedGroup = getSyncedDayGroup(dayId, targetEx.name);
-        const targetNameLower = targetEx.name.trim().toLowerCase();
-        const nextPlan = { ...prev.plan };
+        const partners = getSyncedPartners(prev.plan, dayId, targetEx);
+        const idsToUpdate = new Set<string>([
+          exerciseId,
+          ...partners.map((p) => p.exercise.id),
+        ]);
 
-        for (const dId of syncedGroup ?? [dayId]) {
+        const nextPlan = { ...prev.plan };
+        for (const dId of WORKOUT_ORDER) {
           nextPlan[dId] = {
             ...nextPlan[dId],
             exercises: nextPlan[dId].exercises.map((ex) =>
-              ex.id === exerciseId ||
-              (syncedGroup && ex.name.trim().toLowerCase() === targetNameLower)
-                ? { ...ex, note }
-                : ex
+              idsToUpdate.has(ex.id) ? { ...ex, note } : ex
             ),
           };
         }
@@ -345,24 +420,69 @@ export function useGymStore() {
     []
   );
 
+  /**
+   * Saves an exercise and optionally links/unlinks it with a partner exercise in another day.
+   * partnerTarget: null = disable sync for this exercise; { dayId, exerciseId } = sync with partner.
+   */
   const upsertExercise = useCallback(
-    (dayId: WorkoutDayId, exercise: ExerciseTemplate) => {
+    (
+      dayId: WorkoutDayId,
+      exercise: ExerciseTemplate,
+      partnerTarget?: { dayId: WorkoutDayId; exerciseId: string } | null
+    ) => {
       setState((prev) => {
-        const exercises = prev.plan[dayId].exercises;
-        const exists = exercises.some((e) => e.id === exercise.id);
-        const nextExercises = exists
-          ? exercises.map((e) => (e.id === exercise.id ? exercise : e))
-          : [...exercises, exercise];
+        let nextPlan = { ...prev.plan };
+
+        // Clone day arrays so we can mutate cleanly
+        for (const dId of WORKOUT_ORDER) {
+          nextPlan[dId] = {
+            ...nextPlan[dId],
+            exercises: [...nextPlan[dId].exercises],
+          };
+        }
+
+        let updatedExercise = { ...exercise };
+
+        if (partnerTarget === null) {
+          // Explicitly disable sync on this exercise
+          const { syncGroupId: _, ...rest } = updatedExercise;
+          updatedExercise = rest;
+        } else if (partnerTarget) {
+          // Find partner exercise
+          const partnerList = nextPlan[partnerTarget.dayId].exercises;
+          const partnerIdx = partnerList.findIndex(
+            (e) => e.id === partnerTarget.exerciseId
+          );
+          if (partnerIdx !== -1) {
+            const partnerEx = partnerList[partnerIdx];
+            const sharedGroupId =
+              partnerEx.syncGroupId ??
+              updatedExercise.syncGroupId ??
+              `sync-${Date.now()}`;
+            updatedExercise = { ...updatedExercise, syncGroupId: sharedGroupId };
+            partnerList[partnerIdx] = {
+              ...partnerEx,
+              syncGroupId: sharedGroupId,
+            };
+          }
+        }
+
+        const exercises = nextPlan[dayId].exercises;
+        const exists = exercises.some((e) => e.id === updatedExercise.id);
+        nextPlan[dayId] = {
+          ...nextPlan[dayId],
+          exercises: exists
+            ? exercises.map((e) =>
+                e.id === updatedExercise.id ? updatedExercise : e
+              )
+            : [...exercises, updatedExercise],
+        };
+
+        nextPlan = cleanupOrphanSyncGroups(nextPlan);
 
         return {
           ...prev,
-          plan: {
-            ...prev.plan,
-            [dayId]: {
-              ...prev.plan[dayId],
-              exercises: nextExercises,
-            },
-          },
+          plan: nextPlan,
         };
       });
     },
@@ -377,13 +497,16 @@ export function useGymStore() {
 
         const record = findLastExerciseRecord(
           prev.history,
+          prev.plan,
           dayId,
           ex,
           prev.archive
         );
 
+        const { syncGroupId: _, ...exWithoutSync } = ex;
+
         const newEntry: ArchivedExercise = {
-          exercise: ex,
+          exercise: exWithoutSync,
           archivedAt: new Date().toISOString(),
           lastLoggedSets: record?.sets,
           lastLoggedAt: record?.completedAt,
@@ -395,17 +518,19 @@ export function useGymStore() {
             a.exercise.name.trim().toLowerCase() !== ex.name.trim().toLowerCase()
         );
 
+        const nextPlan = cleanupOrphanSyncGroups({
+          ...prev.plan,
+          [dayId]: {
+            ...prev.plan[dayId],
+            exercises: prev.plan[dayId].exercises.filter(
+              (e) => e.id !== exerciseId
+            ),
+          },
+        });
+
         return {
           ...prev,
-          plan: {
-            ...prev.plan,
-            [dayId]: {
-              ...prev.plan[dayId],
-              exercises: prev.plan[dayId].exercises.filter(
-                (e) => e.id !== exerciseId
-              ),
-            },
-          },
+          plan: nextPlan,
           archive: [newEntry, ...filteredArchive],
         };
       });
@@ -435,13 +560,15 @@ export function useGymStore() {
           if (toArchive) {
             const record = findLastExerciseRecord(
               prev.history,
+              prev.plan,
               dayId,
               toArchive,
               prev.archive
             );
+            const { syncGroupId: _, ...toArchiveClean } = toArchive;
             nextArchive = [
               {
-                exercise: toArchive,
+                exercise: toArchiveClean,
                 archivedAt: new Date().toISOString(),
                 lastLoggedSets: record?.sets,
                 lastLoggedAt: record?.completedAt,
@@ -460,15 +587,17 @@ export function useGymStore() {
           nextExercises.push(entry.exercise);
         }
 
+        const nextPlan = cleanupOrphanSyncGroups({
+          ...prev.plan,
+          [dayId]: {
+            ...prev.plan[dayId],
+            exercises: nextExercises,
+          },
+        });
+
         return {
           ...prev,
-          plan: {
-            ...prev.plan,
-            [dayId]: {
-              ...prev.plan[dayId],
-              exercises: nextExercises,
-            },
-          },
+          plan: nextPlan,
           archive: nextArchive,
         };
       });
@@ -486,13 +615,13 @@ export function useGymStore() {
   const deleteExercise = useCallback((dayId: WorkoutDayId, exerciseId: string) => {
     setState((prev) => ({
       ...prev,
-      plan: {
+      plan: cleanupOrphanSyncGroups({
         ...prev.plan,
         [dayId]: {
           ...prev.plan[dayId],
           exercises: prev.plan[dayId].exercises.filter((e) => e.id !== exerciseId),
         },
-      },
+      }),
     }));
   }, []);
 
@@ -535,13 +664,16 @@ export function useGymStore() {
   const resetPlanToDefault = useCallback(() => {
     setState((prev) => ({
       ...prev,
+      dayOrder: [...WORKOUT_ORDER],
       plan: createInitialPlan(),
+      nextDayIndex: 0,
       activeDraft: null,
     }));
   }, []);
 
   return {
     state,
+    dayOrder,
     scheduledDayId,
     activeDayId,
     currentDayPlan,
@@ -549,6 +681,7 @@ export function useGymStore() {
     currentDraftSets,
     currentVisibleSetCounts,
     selectDay,
+    reorderDays,
     updateDraftSet,
     changeVisibleSetCount,
     finishWorkout,

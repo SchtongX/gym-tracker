@@ -1,11 +1,24 @@
-import { createInitialPlan, DEFAULT_SETTINGS } from '../data/initialPlan';
-import { AppState, WORKOUT_ORDER, WorkoutSession } from '../types';
+import {
+  createInitialPlan,
+  DEFAULT_SETTINGS,
+  inferMuscleGroup,
+} from '../data/initialPlan';
+import {
+  AppState,
+  ArchivedExercise,
+  WORKOUT_ORDER,
+  WorkoutDayId,
+  WorkoutPlanDay,
+  WorkoutSession,
+} from '../types';
 
 const STORAGE_KEY = 'gym-tracker-state-v1';
+const CURRENT_VERSION = 2;
 
 export function createDefaultState(): AppState {
   return {
-    version: 1,
+    version: CURRENT_VERSION,
+    dayOrder: [...WORKOUT_ORDER],
     plan: createInitialPlan(),
     nextDayIndex: 0,
     history: [],
@@ -15,6 +28,66 @@ export function createDefaultState(): AppState {
   };
 }
 
+function normalizeDayOrder(raw: unknown): WorkoutDayId[] {
+  if (!Array.isArray(raw)) return [...WORKOUT_ORDER];
+  const valid = raw.filter((d): d is WorkoutDayId =>
+    WORKOUT_ORDER.includes(d as WorkoutDayId)
+  );
+  const unique = Array.from(new Set(valid));
+  for (const d of WORKOUT_ORDER) {
+    if (!unique.includes(d)) unique.push(d);
+  }
+  return unique;
+}
+
+function migratePlanAndArchive(
+  plan: Record<WorkoutDayId, WorkoutPlanDay>,
+  archive: ArchivedExercise[],
+  sourceVersion: number
+): { plan: Record<WorkoutDayId, WorkoutPlanDay>; archive: ArchivedExercise[] } {
+  const nextPlan = { ...plan };
+
+  for (const dayId of WORKOUT_ORDER) {
+    nextPlan[dayId] = {
+      ...nextPlan[dayId],
+      exercises: nextPlan[dayId].exercises.map((ex) => {
+        const muscleGroup = ex.muscleGroup ?? inferMuscleGroup(ex.name);
+        let syncGroupId = ex.syncGroupId;
+
+        // One-time v1 -> v2 migration: preserve existing leg sync defaults
+        if (sourceVersion < 2 && !syncGroupId) {
+          const n = ex.name.trim().toLowerCase();
+          if (n === 'leg extensions' && (dayId === 'push-1' || dayId === 'push-2')) {
+            syncGroupId = 'sync-leg-extensions';
+          } else if (
+            n === 'seated leg curl' &&
+            (dayId === 'pull-1' || dayId === 'pull-2')
+          ) {
+            syncGroupId = 'sync-seated-leg-curl';
+          }
+        }
+
+        return {
+          ...ex,
+          muscleGroup,
+          ...(syncGroupId ? { syncGroupId } : {}),
+        };
+      }),
+    };
+  }
+
+  const nextArchive = archive.map((entry) => ({
+    ...entry,
+    exercise: {
+      ...entry.exercise,
+      muscleGroup:
+        entry.exercise.muscleGroup ?? inferMuscleGroup(entry.exercise.name),
+    },
+  }));
+
+  return { plan: nextPlan, archive: nextArchive };
+}
+
 export function loadState(): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -22,27 +95,36 @@ export function loadState(): AppState {
     const parsed = JSON.parse(raw) as Partial<AppState>;
     const fallback = createDefaultState();
 
-    // Ensure all 4 workout days exist
-    const plan = { ...fallback.plan };
+    const basePlan = { ...fallback.plan };
     if (parsed.plan) {
       for (const dayId of WORKOUT_ORDER) {
         if (parsed.plan[dayId]?.exercises) {
-          plan[dayId] = parsed.plan[dayId];
+          basePlan[dayId] = parsed.plan[dayId];
         }
       }
     }
 
+    const sourceVersion = typeof parsed.version === 'number' ? parsed.version : 1;
+    const rawArchive = Array.isArray(parsed.archive) ? parsed.archive : [];
+    const { plan, archive } = migratePlanAndArchive(
+      basePlan,
+      rawArchive,
+      sourceVersion
+    );
+    const dayOrder = normalizeDayOrder(parsed.dayOrder);
+
     return {
-      version: 1,
+      version: CURRENT_VERSION,
+      dayOrder,
       plan,
       nextDayIndex:
         typeof parsed.nextDayIndex === 'number' &&
         parsed.nextDayIndex >= 0 &&
-        parsed.nextDayIndex < WORKOUT_ORDER.length
+        parsed.nextDayIndex < dayOrder.length
           ? parsed.nextDayIndex
           : 0,
       history: Array.isArray(parsed.history) ? parsed.history : [],
-      archive: Array.isArray(parsed.archive) ? parsed.archive : [],
+      archive,
       activeDraft: parsed.activeDraft ?? null,
       settings: {
         ...DEFAULT_SETTINGS,
@@ -120,27 +202,44 @@ export function exportHistoryAsCsv(history: WorkoutSession[]): void {
 
 export function parseBackupJson(jsonText: string): AppState {
   const parsed = JSON.parse(jsonText) as Partial<AppState>;
-  if (!parsed || typeof parsed !== 'object' || !parsed.plan || !Array.isArray(parsed.history)) {
-    throw new Error('Ungültige Backup-Datei. Erwartet wird ein Gym-Tracker JSON-Export.');
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !parsed.plan ||
+    !Array.isArray(parsed.history)
+  ) {
+    throw new Error(
+      'Ungültige Backup-Datei. Erwartet wird ein Gym-Tracker JSON-Export.'
+    );
   }
   const fallback = createDefaultState();
-  const plan = { ...fallback.plan };
+  const basePlan = { ...fallback.plan };
   for (const dayId of WORKOUT_ORDER) {
     if (parsed.plan[dayId]?.exercises) {
-      plan[dayId] = parsed.plan[dayId];
+      basePlan[dayId] = parsed.plan[dayId];
     }
   }
+  const sourceVersion = typeof parsed.version === 'number' ? parsed.version : 1;
+  const rawArchive = Array.isArray(parsed.archive) ? parsed.archive : [];
+  const { plan, archive } = migratePlanAndArchive(
+    basePlan,
+    rawArchive,
+    sourceVersion
+  );
+  const dayOrder = normalizeDayOrder(parsed.dayOrder);
+
   return {
-    version: 1,
+    version: CURRENT_VERSION,
+    dayOrder,
     plan,
     nextDayIndex:
       typeof parsed.nextDayIndex === 'number' &&
       parsed.nextDayIndex >= 0 &&
-      parsed.nextDayIndex < WORKOUT_ORDER.length
+      parsed.nextDayIndex < dayOrder.length
         ? parsed.nextDayIndex
         : 0,
     history: parsed.history,
-    archive: Array.isArray(parsed.archive) ? parsed.archive : [],
+    archive,
     activeDraft: parsed.activeDraft ?? null,
     settings: {
       ...DEFAULT_SETTINGS,

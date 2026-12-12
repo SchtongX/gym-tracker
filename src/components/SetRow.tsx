@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
 import { Check, Minus, Plus, TrendingUp } from 'lucide-react';
 import { DraftSet, RIR_OPTIONS, SetTemplate, WeightStep } from '../types';
 import {
   SetReference,
+  formatReps,
   formatRir,
   formatWeight,
   isReadyToProgress,
@@ -17,6 +19,15 @@ interface SetRowProps {
   onToggleComplete: (nextCompleted: boolean) => void;
 }
 
+function parseDecimalInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  const normalized = trimmed.replace(',', '.');
+  if (!/^\d*\.?\d*$/.test(normalized) || normalized === '.') return null;
+  const parsed = parseFloat(normalized);
+  return Number.isNaN(parsed) || parsed < 0 ? null : parsed;
+}
+
 export function SetRow({
   setIndex,
   template,
@@ -26,8 +37,37 @@ export function SetRow({
   onChange,
   onToggleComplete,
 }: SetRowProps) {
+  const [weightText, setWeightText] = useState<string>(() =>
+    draft.weight === null ? '' : formatWeight(draft.weight)
+  );
+  const [repsText, setRepsText] = useState<string>(() =>
+    draft.reps === null ? '' : formatReps(draft.reps)
+  );
+
+  // Keep local text synced when draft changes externally (e.g., switching day or +/- buttons)
+  useEffect(() => {
+    const parsedLocal = parseDecimalInput(weightText);
+    if (draft.weight === null) {
+      if (weightText !== '') setWeightText('');
+    } else if (parsedLocal !== draft.weight) {
+      setWeightText(formatWeight(draft.weight));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.weight]);
+
+  useEffect(() => {
+    const parsedLocal = parseDecimalInput(repsText);
+    if (draft.reps === null) {
+      if (repsText !== '') setRepsText('');
+    } else if (parsedLocal !== draft.reps) {
+      setRepsText(formatReps(draft.reps));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.reps]);
+
   const readyToProgress =
     draft.completed &&
+    draft.reps !== null &&
     isReadyToProgress(
       draft.reps,
       draft.actualRir,
@@ -36,33 +76,54 @@ export function SetRow({
     );
 
   const adjustWeight = (delta: number) => {
-    const next = Math.max(0, Math.round((draft.weight + delta) * 100) / 100);
+    const base = draft.weight ?? reference.weight;
+    const next = Math.max(0, Math.round((base + delta) * 100) / 100);
+    setWeightText(formatWeight(next));
     onChange({ weight: next });
   };
 
   const adjustReps = (delta: number) => {
-    const next = Math.max(0, draft.reps + delta);
+    const base = draft.reps ?? reference.reps ?? template.targetRepsMin;
+    const next = Math.max(0, Math.round((base + delta) * 100) / 100);
+    setRepsText(formatReps(next));
     onChange({ reps: next });
   };
 
   const handleWeightInput = (raw: string) => {
-    const normalized = raw.replace(',', '.');
-    const parsed = parseFloat(normalized);
-    if (!Number.isNaN(parsed) && parsed >= 0) {
+    // Allow empty string or digits with a single comma/dot
+    if (raw === '') {
+      setWeightText('');
+      onChange({ weight: null });
+      return;
+    }
+    if (!/^\d*[.,]?\d*$/.test(raw)) return;
+    setWeightText(raw);
+    const parsed = parseDecimalInput(raw);
+    if (parsed !== null) {
       onChange({ weight: parsed });
-    } else if (raw === '') {
-      onChange({ weight: 0 });
     }
   };
 
   const handleRepsInput = (raw: string) => {
-    const parsed = parseInt(raw, 10);
-    if (!Number.isNaN(parsed) && parsed >= 0) {
+    if (raw === '') {
+      setRepsText('');
+      onChange({ reps: null });
+      return;
+    }
+    if (!/^\d*[.,]?\d*$/.test(raw)) return;
+    setRepsText(raw);
+    const parsed = parseDecimalInput(raw);
+    if (parsed !== null) {
       onChange({ reps: parsed });
-    } else if (raw === '') {
-      onChange({ reps: 0 });
     }
   };
+
+  const weightPlaceholder = formatWeight(reference.weight);
+  const repsPlaceholder = formatReps(
+    reference.source === 'last' && reference.reps !== undefined
+      ? reference.reps
+      : template.targetRepsMin
+  );
 
   return (
     <div
@@ -81,8 +142,11 @@ export function SetRow({
             S{setIndex + 1}
           </span>
           <span className="text-xs font-medium text-zinc-300">
-            Ziel: <strong className="text-zinc-100">{template.targetRepsMin}–{template.targetRepsMax}</strong> Wdh · RIR{' '}
-            <strong className="text-zinc-100">{template.targetRir}</strong>
+            Ziel:{' '}
+            <strong className="text-zinc-100">
+              {template.targetRepsMin}–{template.targetRepsMax}
+            </strong>{' '}
+            Wdh · RIR <strong className="text-zinc-100">{template.targetRir}</strong>
           </span>
         </div>
 
@@ -99,7 +163,8 @@ export function SetRow({
                   ? `Letztes (${reference.syncedFromDay}): `
                   : 'Letztes Mal: '}
                 <span className="font-semibold text-zinc-200">
-                  {formatWeight(reference.weight)} kg × {reference.reps}
+                  {formatWeight(reference.weight)} kg ×{' '}
+                  {formatReps(reference.reps ?? 0)}
                 </span>{' '}
                 (RIR {formatRir(reference.actualRir ?? 0)})
               </>
@@ -132,13 +197,13 @@ export function SetRow({
               <Minus className="h-4 w-4" />
             </button>
             <input
-              type="number"
+              type="text"
               inputMode="decimal"
-              step={weightStep}
-              value={draft.weight}
+              value={weightText}
+              placeholder={weightPlaceholder}
               onChange={(e) => handleWeightInput(e.target.value)}
               aria-label={`Satz ${setIndex + 1} Gewicht in kg`}
-              className="w-full min-w-0 bg-transparent text-center text-base font-bold text-zinc-50 outline-none"
+              className="w-full min-w-0 bg-transparent text-center text-base font-bold text-zinc-50 placeholder:text-zinc-600 outline-none"
             />
             <button
               type="button"
@@ -166,12 +231,13 @@ export function SetRow({
               <Minus className="h-4 w-4" />
             </button>
             <input
-              type="number"
-              inputMode="numeric"
-              value={draft.reps}
+              type="text"
+              inputMode="decimal"
+              value={repsText}
+              placeholder={repsPlaceholder}
               onChange={(e) => handleRepsInput(e.target.value)}
               aria-label={`Satz ${setIndex + 1} Wiederholungen`}
-              className="w-full min-w-0 bg-transparent text-center text-base font-bold text-zinc-50 outline-none"
+              className="w-full min-w-0 bg-transparent text-center text-base font-bold text-zinc-50 placeholder:text-zinc-600 outline-none"
             />
             <button
               type="button"
@@ -188,7 +254,9 @@ export function SetRow({
         <button
           type="button"
           onClick={() => onToggleComplete(!draft.completed)}
-          aria-label={draft.completed ? 'Satz als offen markieren' : 'Satz abhaken'}
+          aria-label={
+            draft.completed ? 'Satz als offen markieren' : 'Satz abhaken'
+          }
           aria-pressed={draft.completed}
           className={`flex h-11 w-12 items-center justify-center rounded-lg font-bold transition-all active:scale-95 ${
             readyToProgress

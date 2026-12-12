@@ -8,7 +8,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TopBar } from './components/TopBar';
 import { WorkoutView } from './components/WorkoutView';
 import { useGymStore } from './hooks/useGymStore';
-import { ActiveTab, WORKOUT_ORDER } from './types';
+import { ActiveTab } from './types';
 
 function playTimerDoneSignal() {
   try {
@@ -113,8 +113,10 @@ export function App() {
 
   const handleFinishWorkout = useCallback(() => {
     const finishedDayName = store.currentDayPlan.name;
-    const finishedDayIdx = WORKOUT_ORDER.indexOf(store.activeDayId);
-    const nextDayId = WORKOUT_ORDER[(finishedDayIdx + 1) % WORKOUT_ORDER.length];
+    const finishedDayIdx = store.dayOrder.indexOf(store.activeDayId);
+    const nextDayId =
+      store.dayOrder[(finishedDayIdx + 1) % store.dayOrder.length] ??
+      store.dayOrder[0];
     const nextDayName = store.state.plan[nextDayId].name;
 
     const session = store.finishWorkout();
@@ -129,6 +131,7 @@ export function App() {
     <div className="min-h-dvh bg-zinc-950 text-zinc-100">
       <TopBar
         plan={store.state.plan}
+        dayOrder={store.dayOrder}
         scheduledDayId={store.scheduledDayId}
         activeDayId={store.activeDayId}
         weightStep={store.state.settings.weightStep}
@@ -157,6 +160,7 @@ export function App() {
         {activeTab === 'workout' && (
           <WorkoutView
             dayId={store.activeDayId}
+            plan={store.state.plan}
             dayPlan={store.currentDayPlan}
             draftSetsByExercise={store.currentDraftSets}
             visibleSetCounts={store.currentVisibleSetCounts}
@@ -188,8 +192,10 @@ export function App() {
         {activeTab === 'plan' && (
           <PlanEditorView
             plan={store.state.plan}
+            dayOrder={store.dayOrder}
             archive={store.state.archive}
             initialDayId={store.activeDayId}
+            onReorderDays={store.reorderDays}
             onUpsertExercise={store.upsertExercise}
             onArchiveExercise={(dayId, exId) => {
               store.archiveExercise(dayId, exId);

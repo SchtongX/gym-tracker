@@ -4,6 +4,19 @@ export type WeightStep = 0.5 | 1.25 | 2.5;
 
 export const WORKOUT_ORDER: WorkoutDayId[] = ['push-1', 'pull-1', 'push-2', 'pull-2'];
 
+export const MUSCLE_GROUPS = [
+  'Brust',
+  'Rücken',
+  'Schultern',
+  'Bizeps',
+  'Trizeps',
+  'Beine',
+  'Core',
+  'Sonstiges',
+] as const;
+
+export type MuscleGroup = (typeof MUSCLE_GROUPS)[number];
+
 export const RIR_OPTIONS: { value: number; label: string }[] = [
   { value: 0, label: '0' },
   { value: 0.5, label: '0.5' },
@@ -23,6 +36,8 @@ export interface ExerciseTemplate {
   id: string;
   name: string;
   floor: string;
+  muscleGroup?: MuscleGroup;
+  syncGroupId?: string;
   note?: string;
   sets: SetTemplate[];
 }
@@ -62,8 +77,8 @@ export interface WorkoutSession {
 }
 
 export interface DraftSet {
-  weight: number;
-  reps: number;
+  weight: number | null;
+  reps: number | null;
   actualRir: number;
   completed: boolean;
 }
@@ -91,8 +106,9 @@ export interface AppSettings {
 
 export interface AppState {
   version: number;
+  dayOrder: WorkoutDayId[];
   plan: Record<WorkoutDayId, WorkoutPlanDay>;
-  nextDayIndex: number; // 0..3 -> WORKOUT_ORDER
+  nextDayIndex: number; // 0..3 -> dayOrder
   history: WorkoutSession[];
   archive: ArchivedExercise[];
   activeDraft: ActiveDraft | null;

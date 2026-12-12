@@ -4,7 +4,9 @@ import {
   ExerciseTemplate,
   LoggedSet,
   SetTemplate,
+  WORKOUT_ORDER,
   WorkoutDayId,
+  WorkoutPlanDay,
   WorkoutSession,
 } from '../types';
 
@@ -17,29 +19,32 @@ export interface SetReference {
   syncedFromDay?: string;
 }
 
+export interface SyncPartner {
+  dayId: WorkoutDayId;
+  dayName: string;
+  exercise: ExerciseTemplate;
+}
+
 /**
- * Leg exercises synced across their respective Push / Pull days:
- * - Leg Extensions: Push I <-> Push II
- * - Seated Leg Curl: Pull I <-> Pull II
+ * Finds all exercises in other days linked via the same syncGroupId.
  */
-export function getSyncedDayGroup(
+export function getSyncedPartners(
+  plan: Record<WorkoutDayId, WorkoutPlanDay>,
   dayId: WorkoutDayId,
-  exerciseName: string
-): WorkoutDayId[] | null {
-  const normalized = exerciseName.trim().toLowerCase();
-  if (
-    normalized === 'leg extensions' &&
-    (dayId === 'push-1' || dayId === 'push-2')
-  ) {
-    return ['push-1', 'push-2'];
+  exercise: ExerciseTemplate
+): SyncPartner[] {
+  if (!exercise.syncGroupId) return [];
+  const partners: SyncPartner[] = [];
+  for (const dId of WORKOUT_ORDER) {
+    const day = plan[dId];
+    for (const ex of day.exercises) {
+      if (ex.id === exercise.id && dId === dayId) continue;
+      if (ex.syncGroupId === exercise.syncGroupId) {
+        partners.push({ dayId: dId, dayName: day.name, exercise: ex });
+      }
+    }
   }
-  if (
-    normalized === 'seated leg curl' &&
-    (dayId === 'pull-1' || dayId === 'pull-2')
-  ) {
-    return ['pull-1', 'pull-2'];
-  }
-  return null;
+  return partners;
 }
 
 /**
@@ -54,33 +59,52 @@ export function findLastSessionForDay(
 
 /**
  * Finds the most recent logged sets for an exercise:
- * 1. If it's one of the two synced leg exercises, checks the latest session across Push I/II or Pull I/II.
+ * 1. If the exercise is synced with partner exercise(s) via syncGroupId, searches the most recent
+ *    session across itself AND all its synced partners!
  * 2. Otherwise checks the latest session for the exact same dayId.
  * 3. Falls back to archived snapshot or any historical session with the same exercise name (e.g. after restoring from archive).
  */
 export function findLastExerciseRecord(
   history: WorkoutSession[],
+  plan: Record<WorkoutDayId, WorkoutPlanDay>,
   dayId: WorkoutDayId,
   exercise: ExerciseTemplate,
   archive: ArchivedExercise[] = []
 ): { sets: LoggedSet[]; completedAt?: string; syncedFromDay?: string } | undefined {
-  const syncedGroup = getSyncedDayGroup(dayId, exercise.name);
   const nameLower = exercise.name.trim().toLowerCase();
+  const partners = getSyncedPartners(plan, dayId, exercise);
 
-  // 1. Check synced pair or exact dayId in chronological-descending history
-  const allowedDays = syncedGroup ?? [dayId];
+  // Build set of matching (dayId, exerciseId/name) targets
+  const targets: { dayId: WorkoutDayId; id: string; nameLower: string }[] = [
+    { dayId, id: exercise.id, nameLower },
+    ...partners.map((p) => ({
+      dayId: p.dayId,
+      id: p.exercise.id,
+      nameLower: p.exercise.name.trim().toLowerCase(),
+    })),
+  ];
+
+  // 1. Check most recent session matching this exercise or any synced partner
   for (const session of history) {
-    if (!allowedDays.includes(session.dayId)) continue;
-    const match =
-      session.exercises.find((e) => e.exerciseId === exercise.id) ??
-      session.exercises.find((e) => e.exerciseName.trim().toLowerCase() === nameLower);
-    if (match && match.sets.length > 0) {
-      return {
-        sets: match.sets,
-        completedAt: session.completedAt,
-        syncedFromDay:
-          syncedGroup && session.dayId !== dayId ? session.dayName : undefined,
-      };
+    const dayTargets = targets.filter((t) => t.dayId === session.dayId);
+    if (dayTargets.length === 0) continue;
+
+    for (const t of dayTargets) {
+      const match =
+        session.exercises.find((e) => e.exerciseId === t.id) ??
+        session.exercises.find(
+          (e) => e.exerciseName.trim().toLowerCase() === t.nameLower
+        );
+      if (match && match.sets.length > 0) {
+        return {
+          sets: match.sets,
+          completedAt: session.completedAt,
+          syncedFromDay:
+            partners.length > 0 && session.dayId !== dayId
+              ? session.dayName
+              : undefined,
+        };
+      }
     }
   }
 
@@ -118,13 +142,14 @@ export function findLastExerciseRecord(
  */
 export function getSetReference(
   history: WorkoutSession[],
+  plan: Record<WorkoutDayId, WorkoutPlanDay>,
   dayId: WorkoutDayId,
   exercise: ExerciseTemplate,
   setIndex: number,
   template: SetTemplate,
   archive: ArchivedExercise[] = []
 ): SetReference {
-  const record = findLastExerciseRecord(history, dayId, exercise, archive);
+  const record = findLastExerciseRecord(history, plan, dayId, exercise, archive);
   if (record) {
     const prevSet: LoggedSet | undefined =
       record.sets[setIndex] ?? record.sets[record.sets.length - 1];
@@ -153,14 +178,18 @@ export function getSetReference(
 export function buildInitialDraftSets(
   exercise: ExerciseTemplate,
   history: WorkoutSession[],
+  plan: Record<WorkoutDayId, WorkoutPlanDay>,
   dayId: WorkoutDayId,
   archive: ArchivedExercise[] = []
 ): DraftSet[] {
   return exercise.sets.map((tpl, idx) => {
-    const ref = getSetReference(history, dayId, exercise, idx, tpl, archive);
+    const ref = getSetReference(history, plan, dayId, exercise, idx, tpl, archive);
     return {
       weight: ref.weight,
-      reps: ref.source === 'last' && ref.reps !== undefined ? ref.reps : tpl.targetRepsMin,
+      reps:
+        ref.source === 'last' && ref.reps !== undefined
+          ? ref.reps
+          : tpl.targetRepsMin,
       actualRir:
         ref.source === 'last' && ref.actualRir !== undefined
           ? ref.actualRir
@@ -184,11 +213,19 @@ export function isReadyToProgress(
 }
 
 export function formatWeight(weight: number): string {
-  return Number.isInteger(weight) ? String(weight) : weight.toFixed(2).replace(/\.?0+$/, '');
+  return Number.isInteger(weight)
+    ? String(weight)
+    : weight.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
+}
+
+export function formatReps(reps: number): string {
+  return Number.isInteger(reps)
+    ? String(reps)
+    : reps.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
 }
 
 export function formatRir(rir: number): string {
-  return rir >= 3 ? '3+' : String(rir);
+  return rir >= 3 ? '3+' : String(rir).replace('.', ',');
 }
 
 export interface ExerciseProgressPoint {
@@ -222,7 +259,10 @@ export function getExerciseProgress(
     for (const s of ex.sets) {
       if (s.weight > maxWeight) maxWeight = s.weight;
       totalVolume += s.weight * s.reps;
-      if (s.weight > bestSet.weight || (s.weight === bestSet.weight && s.reps > bestSet.reps)) {
+      if (
+        s.weight > bestSet.weight ||
+        (s.weight === bestSet.weight && s.reps > bestSet.reps)
+      ) {
         bestSet = s;
       }
     }
@@ -232,7 +272,7 @@ export function getExerciseProgress(
       dayName: session.dayName,
       maxWeight,
       totalVolume: Math.round(totalVolume),
-      topSetLabel: `${formatWeight(bestSet.weight)} kg × ${bestSet.reps}`,
+      topSetLabel: `${formatWeight(bestSet.weight)} kg × ${formatReps(bestSet.reps)}`,
     });
   }
 

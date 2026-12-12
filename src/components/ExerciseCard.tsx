@@ -6,14 +6,16 @@ import {
   ExerciseTemplate,
   WeightStep,
   WorkoutDayId,
+  WorkoutPlanDay,
   WorkoutSession,
 } from '../types';
-import { getSetReference, getSyncedDayGroup } from '../utils/progression';
+import { getSetReference, getSyncedPartners } from '../utils/progression';
 import { SetRow } from './SetRow';
 
 interface ExerciseCardProps {
   index: number;
   dayId: WorkoutDayId;
+  plan: Record<WorkoutDayId, WorkoutPlanDay>;
   exercise: ExerciseTemplate;
   draftSets: DraftSet[];
   visibleSetCount: number;
@@ -37,6 +39,7 @@ function getFloorBadgeStyle(floor: string): string {
 export function ExerciseCard({
   index,
   dayId,
+  plan,
   exercise,
   draftSets,
   visibleSetCount,
@@ -54,7 +57,7 @@ export function ExerciseCard({
   const completedCount = shownSets.filter((s) => s.completed).length;
   const allDone = completedCount === visibleSetCount && visibleSetCount > 0;
   const collapsedCount = Math.max(0, exercise.sets.length - visibleSetCount);
-  const isSyncedLeg = getSyncedDayGroup(dayId, exercise.name) !== null;
+  const syncedPartners = getSyncedPartners(plan, dayId, exercise);
 
   return (
     <section
@@ -82,9 +85,11 @@ export function ExerciseCard({
               {exercise.floor}
             </span>
 
-            {isSyncedLeg && (
+            {syncedPartners.length > 0 && (
               <span
-                title="Synchronisiert zwischen beiden Push-/Pull-Tagen"
+                title={`Synchronisiert mit ${syncedPartners
+                  .map((p) => `${p.exercise.name} (${p.dayName})`)
+                  .join(', ')}`}
                 className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/25"
               >
                 <Link2 className="h-2.5 w-2.5" />
@@ -168,6 +173,7 @@ export function ExerciseCard({
             exercise.sets[setIdx] ?? exercise.sets[exercise.sets.length - 1];
           const ref = getSetReference(
             history,
+            plan,
             dayId,
             exercise,
             setIdx,
